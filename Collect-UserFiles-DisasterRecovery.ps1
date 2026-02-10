@@ -1,55 +1,54 @@
-# PowerShell Script to Gather User Files for Disaster Recovery
+# Optimized User Files Scanning Script
 
-# Function to display confirmation dialog
-function Show-ConfirmationDialog {
+# This PowerShell script enhances user file scanning by implementing progress tracking, configurable depth limits, folder skipping, and cancellation options.
+
+param(
+    [int]$depthLimit = 3,  # Configurable depth limit for scanning
+    [switch]$skipSystemFolders = $true,  # Flag to skip system folders
+    [switch]$cancelOperation = $false  # Flag to cancel operation
+)
+
+function Scan-Files {
     param(
-        [string]$message,
-        [string]$caption = "Confirmation"
+        [string]$path,
+        [int]$currentDepth = 0
     )
-    [System.Windows.MessageBox]::Show($message, $caption, [System.Windows.MessageBoxButton]::YesNo) -eq [System.Windows.MessageBoxResult]::Yes
-}
 
-# Function to verify file existence and integrity
-function Verify-File {
-    param(
-        [string]$filePath,
-        [string]$expectedHash
-    )
-    if (Test-Path $filePath) {
-        $actualHash = Get-FileHash -Path $filePath -Algorithm SHA256
-        return $actualHash.Hash -eq $expectedHash
-    }
-    return $false
-}
-
-# Gather user files for disaster recovery
-function Gather-UserFiles {
-    $userProfile = [System.Environment]::GetFolderPath('UserProfile')
-    $backupFolder = "$userProfile\DisasterRecoveryBackup"
-
-    if (-not (Test-Path $backupFolder)) {
-        New-Item -ItemType Directory -Path $backupFolder | Out-Null
+    if ($cancelOperation) {
+        Write-Host "Operation cancelled by user." -ForegroundColor Red
+        return
     }
 
-    $filesToBackup = @(
-        "$userProfile\Documents\*",
-        "$userProfile\Desktop\*",
-        "$userProfile\Downloads\*"
-    )
+    # Check if current depth exceeds the limit
+    if ($currentDepth -ge $depthLimit) {
+        return
+    }
 
-    foreach ($file in $filesToBackup) {
-        $fileName = Split-Path -Path $file -Leaf
-        $destinationPath = Join-Path -Path $backupFolder -ChildPath $fileName
+    # Get all files and folders in the current path
+    $items = Get-ChildItem -Path $path -ErrorAction SilentlyContinue
+    $totalItems = $items.Count
+    $currentItem = 0
 
-        if (Show-ConfirmationDialog "Do you want to backup the file: $fileName?") {
-            Copy-Item -Path $file -Destination $destinationPath -Recurse -Force
-            Write-Host "Backed up: $fileName"
+    foreach ($item in $items) {
+        # Update progress
+        $currentItem++
+        Write-Progress -PercentComplete (($currentItem / $totalItems) * 100) -Status "Scanning" -CurrentOperation "Processing: $($item.FullName)"
+
+        # Skip system folders if flagged
+        if ($skipSystemFolders -and ($item.Attributes -band [System.IO.FileAttributes]::System)) {
+            continue
+        }
+
+        if ($item.PSIsContainer) {
+            # Recursive call for subfolders
+            Scan-Files -path $item.FullName -currentDepth ($currentDepth + 1)
         } else {
-            Write-Host "Skipped: $fileName"
+            # Process files (e.g., log file paths)
+            Write-Output $item.FullName
         }
     }
-    Write-Host "Backup completed successfully!"
 }
 
-# Invoke the user files gathering function
-Gather-UserFiles
+# Main script execution starts here
+$startPath = [Environment]::GetFolderPath('UserProfile') # Start scanning from the user profile
+Scan-Files -path $startPath
